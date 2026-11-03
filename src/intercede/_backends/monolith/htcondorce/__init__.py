@@ -5,9 +5,7 @@ The backend drives the HTCondor command-line tools, as DIRAC's
 submitted with ``condor_submit -remote`` and their inputs spooled to the CE at
 submit time, so no HTCondor daemon runs on the submitting host.
 
-- ``backend``: the backend, joining the modules of its capabilities
-- ``jobs``: which handles are ours, and what the CE knows of them (status)
-- ``submit``, ``cancel`` (kill and purge): one capability each
+- ``backend``: the contract operations (submit, status, output, kill, purge)
 - ``session``: one operation's credentials, and the tools run with them
 - ``staging``: the private working area, and what a submission puts in it
 - ``collect``: moving collected output safely into ``dest``
