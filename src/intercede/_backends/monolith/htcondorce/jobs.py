@@ -33,6 +33,7 @@ from intercede.models import JobHandle, JobID, JobStatus, StatusMap
 BACKEND = "htcondor-ce"
 DEFAULT_PORT = 9619
 
+ACTIVE = frozenset({JobStatus.SUBMITTED, JobStatus.WAITING, JobStatus.RUNNING})
 _JOB_ID = re.compile(r"^\d+\.\d+$")
 
 
