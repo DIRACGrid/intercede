@@ -9,6 +9,7 @@ from __future__ import annotations
 __all__ = [
     "AuthenticationError",
     "ConfigurationError",
+    "CredentialUnavailableError",
     "InterCEdeError",
     "RegistryError",
     "ResourceUnavailableError",
@@ -26,6 +27,15 @@ class ConfigurationError(InterCEdeError):
 
 class AuthenticationError(InterCEdeError):
     """The resource rejected the credentials."""
+
+
+class CredentialUnavailableError(InterCEdeError):
+    """No usable credential could be had from the credential provider.
+
+    The provider could not be reached, refused or failed to issue one, holds
+    none for the resource, or gave one that cannot be used: of another kind, or
+    already expired. The resource never saw it.
+    """
 
 
 class ResourceUnavailableError(InterCEdeError):

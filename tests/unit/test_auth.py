@@ -18,7 +18,7 @@ from intercede.auth import (
     SSHPrivateKey,
     StaticCredentials,
 )
-from intercede.exceptions import AuthenticationError
+from intercede.exceptions import CredentialUnavailableError
 
 SECRET = "TOPSECRET"  # noqa: S105  (a fake secret the tests look for)
 
@@ -101,7 +101,9 @@ class TestStaticCredentials:
         # kind, not by shape.
         provider = StaticCredentials([SSHPassword(value="pw")])
         requirements = CredentialRequirements(resource="ce:9619", kind=BearerToken)
-        with pytest.raises(AuthenticationError, match="no BearerToken for ce:9619"):
+        with pytest.raises(
+            CredentialUnavailableError, match="no BearerToken for ce:9619"
+        ):
             await provider.get(requirements)
 
     @pytest.mark.parametrize(

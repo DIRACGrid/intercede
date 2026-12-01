@@ -18,6 +18,7 @@ from intercede.config import (
 from intercede.exceptions import (
     AuthenticationError,
     ConfigurationError,
+    CredentialUnavailableError,
     InterCEdeError,
     RegistryError,
     ResourceUnavailableError,
@@ -94,6 +95,7 @@ __all__ = [
     # exceptions
     "AuthenticationError",
     "ConfigurationError",
+    "CredentialUnavailableError",
     "InterCEdeError",
     "RegistryError",
     "ResourceUnavailableError",

@@ -108,9 +108,9 @@ class CredentialRequirements(_Model):
     """For a token, how long interCEde suggests it lasts from now: long enough
     for the operation about to run. Only a suggestion: the provider may return
     a token that lasts longer or shorter. interCEde refuses only one that has
-    already expired; one that runs out during the operation is refused by the
-    CE, as an ``AuthenticationError``. None for the other kinds, which do not
-    expire."""
+    already expired, as a ``CredentialUnavailableError``; one that runs out
+    during the operation is refused by the CE, as an ``AuthenticationError``.
+    None for the other kinds, which do not expire."""
 
     @model_validator(mode="after")
     def _concrete_kind(self) -> Self:

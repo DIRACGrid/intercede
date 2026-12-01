@@ -10,8 +10,8 @@ import pytest
 
 from intercede import (
     AuthenticationError,
+    CredentialUnavailableError,
     InterCEdeError,
-    ResourceUnavailableError,
     validate_config,
 )
 from intercede._backends.credentials import (
@@ -83,12 +83,12 @@ class TestGetCredential:
 
 
 class TestProviderFailures:
-    """Every failure fails the whole operation."""
+    """Every failure fails the whole operation, and is the credential's, not the resource's."""
 
-    async def test_provider_raising_is_a_resource_unavailable_error(self):
-        # A provider that is down is worth trying again, unlike a refused token.
+    async def test_provider_raising_is_a_credential_unavailable_error(self):
+        # A provider that is down is not the resource refusing a token.
         provider = Recording(error=RuntimeError("no token for s3cret-url"))
-        with pytest.raises(ResourceUnavailableError) as exc_info:
+        with pytest.raises(CredentialUnavailableError) as exc_info:
             await get_credential(provider, TOKEN_ONLY, now=NOW)
         assert isinstance(exc_info.value.__cause__, RuntimeError)
         message = str(exc_info.value)
@@ -100,7 +100,7 @@ class TestProviderFailures:
         [
             InterCEdeError("x"),
             AuthenticationError("refused"),
-            ResourceUnavailableError("down"),
+            CredentialUnavailableError("down"),
         ],
         ids=["base", "refused", "down"],
     )
@@ -120,7 +120,8 @@ class TestProviderFailures:
     )
     async def test_anything_but_the_required_kind(self, result: Any, returned: str):
         with pytest.raises(
-            AuthenticationError, match=f"returned a {returned} .*not a BearerToken"
+            CredentialUnavailableError,
+            match=f"returned a {returned} .*not a BearerToken",
         ):
             await get_credential(Recording(result), TOKEN_ONLY, now=NOW)
 
@@ -129,7 +130,7 @@ class TestProviderFailures:
     )
     async def test_an_expired_credential(self, expired_by: timedelta):
         provider = Recording(token(-expired_by))
-        with pytest.raises(AuthenticationError, match="expired"):
+        with pytest.raises(CredentialUnavailableError, match="expired"):
             await get_credential(provider, TOKEN_ONLY, now=NOW)
 
 

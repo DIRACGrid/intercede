@@ -59,6 +59,8 @@ class Transport(Protocol):
         Raises:
             ResourceUnavailableError: The resource could not be reached.
             AuthenticationError: The resource rejected the credentials.
+            CredentialUnavailableError: The credential provider gave no usable
+                credential.
 
         """
         ...

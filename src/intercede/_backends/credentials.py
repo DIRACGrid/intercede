@@ -27,11 +27,7 @@ from intercede.config import (
     BatchSSHConfig,
     HTCondorCEConfig,
 )
-from intercede.exceptions import (
-    AuthenticationError,
-    InterCEdeError,
-    ResourceUnavailableError,
-)
+from intercede.exceptions import CredentialUnavailableError, InterCEdeError
 
 # What each configured SSH auth mode asks the credential provider for.
 # "agent" is absent on purpose: an SSH agent holds the key, so nothing is asked.
@@ -172,10 +168,9 @@ async def get_credential(
         The credential to authenticate with.
 
     Raises:
-        AuthenticationError: The provider refused, returned something other than
-            the required kind, or returned a credential that has already expired.
-        ResourceUnavailableError: The provider could not be reached, or failed
-            in a way it did not say: worth trying again later, unlike a refusal.
+        CredentialUnavailableError: The provider failed, or returned something
+            other than the required kind, or a credential that has already
+            expired.
         InterCEdeError: Whatever else the provider raised of interCEde's own,
             unchanged. Always a failure of the whole operation, never a per-job
             outcome.
@@ -183,17 +178,17 @@ async def get_credential(
     try:
         credential = await provider.get(requirements)
     except InterCEdeError:
-        raise  # already typed by the provider, e.g. an AuthenticationError
+        raise  # already typed by the provider, e.g. a CredentialUnavailableError
     except Exception as exc:
         # Only the type: the provider's message may hold a token or a secret URL.
         # The exception itself stays available as __cause__.
-        raise ResourceUnavailableError(
+        raise CredentialUnavailableError(
             f"the credential provider failed for {requirements.resource} "
             f"with {type(exc).__name__}"
         ) from exc
 
     if not isinstance(credential, requirements.kind):
-        raise AuthenticationError(
+        raise CredentialUnavailableError(
             f"the credential provider returned a {type(credential).__name__} "
             f"for {requirements.resource}, not a {requirements.kind.__name__}"
         )
@@ -202,7 +197,7 @@ async def get_credential(
     if credential.expires_at is not None and credential.expires_at <= (
         now or datetime.now(UTC)
     ):
-        raise AuthenticationError(
+        raise CredentialUnavailableError(
             f"the credential provider returned an expired credential "
             f"for {requirements.resource}"
         )

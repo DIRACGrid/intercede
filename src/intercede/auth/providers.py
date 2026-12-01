@@ -8,7 +8,7 @@ from typing import Self
 
 from intercede.auth.models import Credential, CredentialRequirements
 from intercede.auth.protocols import CredentialProvider
-from intercede.exceptions import AuthenticationError
+from intercede.exceptions import CredentialUnavailableError
 
 __all__ = ["StaticCredentials"]
 
@@ -64,11 +64,11 @@ class StaticCredentials:
             The held credential of ``requirements.kind``.
 
         Raises:
-            AuthenticationError: It holds no credential of that kind.
+            CredentialUnavailableError: It holds no credential of that kind.
         """
         credential = self._credentials.get(requirements.kind)
         if credential is None:
-            raise AuthenticationError(
+            raise CredentialUnavailableError(
                 f"no {requirements.kind.__name__} for {requirements.resource}"
             )
         return credential
