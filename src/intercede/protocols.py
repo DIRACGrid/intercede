@@ -68,6 +68,8 @@ class Submitter(Protocol):
             ResourceUnavailableError: The resource could not be reached, or
                 nothing could be submitted.
             AuthenticationError: The resource rejected the credentials.
+            CredentialUnavailableError: The credential provider gave no usable
+                credential.
 
         """
         ...
@@ -90,6 +92,8 @@ class StatusReporter(Protocol):
         Raises:
             ResourceUnavailableError: The resource could not be reached.
             AuthenticationError: The resource rejected the credentials.
+            CredentialUnavailableError: The credential provider gave no usable
+                credential.
 
         """
         ...
