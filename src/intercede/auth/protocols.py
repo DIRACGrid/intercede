@@ -33,9 +33,12 @@ class CredentialProvider(Protocol):
             One credential of ``requirements.kind``.
 
         Raises:
-            Exception: Anything raised here fails the whole operation: the
-                backend reports it as an ``AuthenticationError``, never as a
-                per-job outcome.
+            AuthenticationError: The source refused to issue the credential.
+            ResourceUnavailableError: The source could not be reached; worth
+                trying again later.
+            Exception: Anything else also fails the whole operation, never a
+                single job: the backend reports it as a
+                ``ResourceUnavailableError``.
         """
         ...
 

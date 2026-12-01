@@ -95,6 +95,11 @@ class CredentialRequirements(_Model):
     kind: type[Credential]
     """The kind of credential needed: a backend authenticates with exactly one."""
 
+    audience: str | None = None
+    """For a token, who it is for, in the form the CE checks: ``host:port`` for
+    an HTCondor-CE, ``https://host:port`` for an ARC CE. None for the other
+    kinds."""
+
     scopes: frozenset[str] = frozenset()
     """For a token, the scopes of the operation about to run; empty for the
     other kinds."""

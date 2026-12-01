@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from urllib.parse import SplitResult, urlsplit
 
 from intercede.auth.models import (
     BearerToken,
@@ -26,7 +27,11 @@ from intercede.config import (
     BatchSSHConfig,
     HTCondorCEConfig,
 )
-from intercede.exceptions import AuthenticationError, InterCEdeError
+from intercede.exceptions import (
+    AuthenticationError,
+    InterCEdeError,
+    ResourceUnavailableError,
+)
 
 # What each configured SSH auth mode asks the credential provider for.
 # "agent" is absent on purpose: an SSH agent holds the key, so nothing is asked.
@@ -46,6 +51,10 @@ class Operation(StrEnum):
     PURGE = "purge"
     DIAGNOSTICS = "diagnostics"
 
+
+# The ports a CE listens on when its endpoint names none, as DIRAC assumes.
+HTCONDOR_CE_PORT = 9619
+ARC_PORT = 443
 
 # What a token must allow, and for how long, per operation: the same for every
 # CE. The scopes are the WLCG token profile's. Submit and output may move large
@@ -80,6 +89,7 @@ def credential_requirements(
         return CredentialRequirements(
             resource=config.endpoint,
             kind=BearerToken,
+            audience=audience(config),
             scopes=scopes,
             valid_for=valid_for,
         )
@@ -93,6 +103,34 @@ def credential_requirements(
     return None
 
 
+def audience(config: ARCConfig | HTCondorCEConfig) -> str:
+    """Say who a CE's token is for, in the form that CE checks.
+
+    It is the endpoint's host and port, whether the endpoint names the port or
+    not: ``host:port`` for an HTCondor-CE, ``https://host:port`` for an ARC CE.
+
+    Args:
+        config: The CE's validated configuration.
+
+    Returns:
+        The audience a token for this CE must carry.
+    """
+    if isinstance(config, HTCondorCEConfig):
+        endpoint = urlsplit(f"//{config.endpoint}")
+        return _host_and_port(endpoint, HTCONDOR_CE_PORT)
+    url = config.endpoint if "//" in config.endpoint else f"https://{config.endpoint}"
+    endpoint = urlsplit(url)
+    return f"https://{_host_and_port(endpoint, ARC_PORT)}"
+
+
+def _host_and_port(endpoint: SplitResult, default: int) -> str:
+    try:
+        has_port = endpoint.port is not None
+    except ValueError:  # not a port: left as configured, for the CE to refuse
+        has_port = True
+    return endpoint.netloc if has_port else f"{endpoint.netloc}:{default}"
+
+
 async def get_credential(
     provider: CredentialProvider,
     requirements: CredentialRequirements,
@@ -102,7 +140,7 @@ async def get_credential(
     """Ask ``provider`` for a credential, and check what it returns.
 
     Only the kind and the expiry are checked: a token is opaque to interCEde, so
-    its scopes and audience are left to the provider and the CE.
+    its audience and scopes are left to the provider and the CE.
 
     Args:
         provider: The consumer's provider.
@@ -113,18 +151,22 @@ async def get_credential(
         The credential to authenticate with.
 
     Raises:
-        AuthenticationError: The provider failed, returned something other than
+        AuthenticationError: The provider refused, returned something other than
             the required kind, or returned a credential that has already expired.
-            Always a failure of the whole operation, never a per-job outcome.
+        ResourceUnavailableError: The provider could not be reached, or failed
+            in a way it did not say: worth trying again later, unlike a refusal.
+        InterCEdeError: Whatever else the provider raised of interCEde's own,
+            unchanged. Always a failure of the whole operation, never a per-job
+            outcome.
     """
     try:
         credential = await provider.get(requirements)
     except InterCEdeError:
-        raise  # already typed, e.g. an AuthenticationError from the provider
+        raise  # already typed by the provider, e.g. an AuthenticationError
     except Exception as exc:
         # Only the type: the provider's message may hold a token or a secret URL.
         # The exception itself stays available as __cause__.
-        raise AuthenticationError(
+        raise ResourceUnavailableError(
             f"the credential provider failed for {requirements.resource} "
             f"with {type(exc).__name__}"
         ) from exc

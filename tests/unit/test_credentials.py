@@ -8,7 +8,12 @@ from typing import Any, Self
 
 import pytest
 
-from intercede import AuthenticationError, InterCEdeError, validate_config
+from intercede import (
+    AuthenticationError,
+    InterCEdeError,
+    ResourceUnavailableError,
+    validate_config,
+)
 from intercede._backends.credentials import (
     TOKEN_NEEDS,
     Operation,
@@ -78,19 +83,28 @@ class TestGetCredential:
 
 
 class TestProviderFailures:
-    """Every failure is a whole-operation AuthenticationError."""
+    """Every failure fails the whole operation."""
 
-    async def test_provider_raising_is_an_authentication_error(self):
+    async def test_provider_raising_is_a_resource_unavailable_error(self):
+        # A provider that is down is worth trying again, unlike a refused token.
         provider = Recording(error=RuntimeError("no token for s3cret-url"))
-        with pytest.raises(AuthenticationError) as exc_info:
+        with pytest.raises(ResourceUnavailableError) as exc_info:
             await get_credential(provider, TOKEN_ONLY, now=NOW)
         assert isinstance(exc_info.value.__cause__, RuntimeError)
         message = str(exc_info.value)
         assert "ce:9619" in message and "RuntimeError" in message
         assert "s3cret" not in message  # the provider's text may hold a secret
 
-    async def test_our_own_errors_pass_through_unchanged(self):
-        error = InterCEdeError("x")
+    @pytest.mark.parametrize(
+        "error",
+        [
+            InterCEdeError("x"),
+            AuthenticationError("refused"),
+            ResourceUnavailableError("down"),
+        ],
+        ids=["base", "refused", "down"],
+    )
+    async def test_our_own_errors_pass_through_unchanged(self, error: InterCEdeError):
         with pytest.raises(InterCEdeError) as exc_info:
             await get_credential(Recording(error=error), TOKEN_ONLY, now=NOW)
         assert exc_info.value is error
@@ -167,6 +181,38 @@ class TestCredentialRequirements:
         assert submit.valid_for == timedelta(hours=1)
         assert status.valid_for == timedelta(minutes=10)
 
+    @pytest.mark.parametrize(
+        ("kind", "endpoint", "expected"),
+        [
+            ("htcondor-ce", "ce.example.org:9619", "ce.example.org:9619"),
+            ("htcondor-ce", "ce.example.org", "ce.example.org:9619"),
+            ("htcondor-ce", "ce.example.org:9620", "ce.example.org:9620"),
+            ("htcondor-ce", "[2001:db8::1]", "[2001:db8::1]:9619"),
+            ("arc", "https://arc.example.org:443/arex", "https://arc.example.org:443"),
+            ("arc", "https://arc.example.org/arex", "https://arc.example.org:443"),
+            ("arc", "https://arc.example.org:8443", "https://arc.example.org:8443"),
+            ("arc", "arc.example.org", "https://arc.example.org:443"),
+        ],
+        ids=[
+            "ce-port",
+            "ce-no-port",
+            "ce-other-port",
+            "ce-ipv6",
+            "arc-path",
+            "arc-no-port",
+            "arc-other-port",
+            "arc-host-only",
+        ],
+    )
+    def test_the_audience_names_host_and_port(
+        self, kind: str, endpoint: str, expected: str
+    ):
+        config = validate_config({"kind": kind, "endpoint": endpoint})
+        requirements = credential_requirements(config, Operation.STATUS)
+        assert requirements is not None
+        assert requirements.audience == expected
+        assert requirements.resource == endpoint  # the identity stays as configured
+
     def test_every_operation_has_its_needs(self):
         assert set(TOKEN_NEEDS) == set(Operation)
 
@@ -182,6 +228,7 @@ class TestCredentialRequirements:
             assert requirements.resource == "dirac@batch.example.org:2222"
             assert requirements.scopes == frozenset()
             assert requirements.valid_for is None
+            assert requirements.audience is None
 
     @pytest.mark.parametrize(
         "data",
