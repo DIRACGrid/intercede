@@ -13,8 +13,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from intercede._backends._htcondor.submit import SubmitPlan, render
+from intercede._backends.credentials import Operation
 from intercede._backends.monolith.htcondorce import staging
-from intercede._backends.monolith.htcondorce.jobs import BACKEND, SUBMIT_SCOPES, Jobs
+from intercede._backends.monolith.htcondorce.jobs import BACKEND, Jobs
 from intercede.config import HTCondorCEConfig
 from intercede.exceptions import InterCEdeError, SpecificationRejectedError
 from intercede.models import CopyVars, JobHandle, Submission, SubmissionSpec
@@ -48,7 +49,7 @@ class JobSubmitter:
 
         handles: dict[int, JobHandle] = {}
         failures: dict[int, str] = {}
-        async with self._jobs.session(SUBMIT_SCOPES) as session:
+        async with self._jobs.session(Operation.SUBMIT) as session:
             submission = self._jobs.workdir / uuid.uuid4().hex
             submission.mkdir(mode=0o700)
             try:

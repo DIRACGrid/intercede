@@ -59,8 +59,8 @@ class HTCondorCEBackend:
 
         Args:
             settings: The CE's validated configuration.
-            credentials: The consumer's provider, asked for a token when an
-                operation first needs one.
+            credentials: The consumer's provider, asked for a token at the
+                start of every operation.
 
         Returns:
             A new backend, not yet opened.
@@ -84,9 +84,8 @@ class HTCondorCEBackend:
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        # Idempotent. Cached tokens are dropped; they were never written anywhere.
+        # Idempotent. No token is held: each operation asks for its own.
         self._closed = True
-        self._jobs.forget_tokens()
 
     def _check_usable(self) -> None:
         if self._closed:

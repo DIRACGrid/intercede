@@ -1,8 +1,8 @@
 """The CE's jobs as every operation sees them: which are ours, and what the CE knows.
 
 Handles come from the consumer's storage, so ``owns`` checks one before its id
-reaches a command line. Every request runs in a ``session``, with a token
-scoped to its operation.
+reaches a command line. Every request runs in a ``session``, with a token the
+provider gives for its operation.
 """
 
 from __future__ import annotations
@@ -14,7 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from intercede._backends._htcondor import status
-from intercede._backends.credentials import credential_requirements, refresh_if_stale
+from intercede._backends.credentials import (
+    Operation,
+    credential_requirements,
+    get_credential,
+)
 from intercede._backends.monolith.htcondorce import staging
 from intercede._backends.monolith.htcondorce.process import Runner
 from intercede._backends.monolith.htcondorce.session import (
@@ -28,11 +32,6 @@ from intercede.models import JobHandle, JobID, JobStatus, StatusMap
 
 BACKEND = "htcondor-ce"
 DEFAULT_PORT = 9619
-
-# Token scopes per operation (WLCG token profile), so a status poller carries
-# a read scope and nothing that would let it submit.
-SUBMIT_SCOPES = frozenset({"compute.create"})
-READ_SCOPES = frozenset({"compute.read"})
 
 _JOB_ID = re.compile(r"^\d+\.\d+$")
 
@@ -56,7 +55,6 @@ class Jobs:
         self._pool = f"{self.host}:{port}"
         # The CE's schedd is named after its host unless the site says otherwise.
         self._name = settings.schedd or self.host
-        self._tokens: dict[frozenset[str], BearerToken] = {}  # per scope set
 
     def owns(self, handle: JobHandle) -> bool:
         """Tell whether a stored handle is one of this backend's, and well-formed."""
@@ -85,35 +83,29 @@ class Jobs:
         }
 
     async def ads(
-        self, ids: Sequence[JobID], attributes: Sequence[str], *, history: bool
+        self,
+        ids: Sequence[JobID],
+        attributes: Sequence[str],
+        *,
+        history: bool,
+        operation: Operation = Operation.STATUS,
     ) -> dict[JobID, Mapping[str, Any]]:
         """Return the job ad of each job the CE knows, with ``attributes``."""
         if not ids:
             return {}
-        async with self.session(READ_SCOPES) as session:
+        async with self.session(operation) as session:
             return await session.ads(ids, attributes, history=history)
 
     @asynccontextmanager
-    async def session(self, scopes: frozenset[str]) -> AsyncGenerator[CondorSession]:
-        """Open the tools for one operation, with a token scoped to it."""
-        token = await self._fresh(scopes)
+    async def session(self, operation: Operation) -> AsyncGenerator[CondorSession]:
+        """Open the tools for one operation, with the provider's token for it."""
+        requirements = credential_requirements(self._settings, operation)
+        assert requirements is not None  # an HTCondor-CE always asks for a token
+        token = await get_credential(self._provider, requirements)
+        assert isinstance(token, BearerToken)  # get_credential checked the kind
         workdir = staging.ensure_workdir(self.workdir)
         async with credential_files(token, workdir) as files:
             yield CondorSession(self._run, files, self._pool, self._name)
-
-    def forget_tokens(self) -> None:
-        """Drop the cached tokens; they were never written anywhere."""
-        self._tokens.clear()
-
-    async def _fresh(self, scopes: frozenset[str]) -> BearerToken:
-        requirements = credential_requirements(self._settings, scopes)
-        assert requirements is not None  # an HTCondor-CE always asks for a token
-        fresh = await refresh_if_stale(
-            self._tokens.get(scopes), requirements, self._provider
-        )
-        assert isinstance(fresh, BearerToken)  # refresh_if_stale checked the kind
-        self._tokens[scopes] = fresh
-        return fresh
 
 
 def split_endpoint(endpoint: str) -> tuple[str, int]:
