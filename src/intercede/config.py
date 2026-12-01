@@ -79,7 +79,8 @@ class _QueueConfig(_Config):
     """Collection of a job's output stops beyond this many files."""
 
     transfer_timeout_s: PositiveInt = 3600
-    """How long collecting one job's output may take, in seconds."""
+    """How long collecting one job's output may take, in seconds; also how long
+    a token for collecting it is asked to last."""
 
     @model_validator(mode="after")
     def _launcher_names_the_image(self) -> Self:

@@ -61,18 +61,20 @@ ARC_PORT = 443
 # scope (the WLCG token profile's) the operation needs: submit creates jobs and
 # uploads their inputs (compute.modify); kill and purge read the jobs' states
 # before cancelling them. The validity is only a suggestion to the provider (see
-# CredentialRequirements.valid_for). Submit and output may move large files, so
-# an hour; the others are quick, and get the ten minutes DIRAC's SiteDirector
-# asks for.
+# CredentialRequirements.valid_for). Submit may move large files, so an hour.
+# Output is collected one job at a time, each transfer with a token of its own,
+# so its token lasts as long as one transfer may take: the backend's
+# transfer_timeout_s (None here). The others are quick, and get the ten minutes
+# DIRAC's SiteDirector asks for.
 _READ = frozenset({"compute.read"})
 _CANCEL = frozenset({"compute.read", "compute.cancel"})
-TOKEN_NEEDS: dict[Operation, tuple[frozenset[str], timedelta]] = {
+TOKEN_NEEDS: dict[Operation, tuple[frozenset[str], timedelta | None]] = {
     Operation.SUBMIT: (
         frozenset({"compute.create", "compute.modify"}),
         timedelta(hours=1),
     ),
     Operation.STATUS: (_READ, timedelta(minutes=10)),
-    Operation.OUTPUT: (_READ, timedelta(hours=1)),
+    Operation.OUTPUT: (_READ, None),
     Operation.KILL: (_CANCEL, timedelta(minutes=10)),
     Operation.PURGE: (_CANCEL, timedelta(minutes=10)),
     Operation.DIAGNOSTICS: (_READ, timedelta(minutes=10)),
@@ -87,7 +89,8 @@ def credential_requirements(
     Args:
         config: The backend's validated configuration.
         operation: The operation about to run, which decides a token's scopes
-            and suggested validity. Required for a CE; the other kinds are the
+            and suggested validity (for output, the configured
+            ``transfer_timeout_s``). Required for a CE; the other kinds are the
             same for every operation, so an SSH transport, which logs in without
             knowing what for, leaves it out.
 
@@ -102,6 +105,8 @@ def credential_requirements(
         if operation is None:
             raise TypeError("a CE's token depends on the operation it is for")
         scopes, valid_for = TOKEN_NEEDS[operation]
+        if valid_for is None:  # one output transfer, which the config bounds
+            valid_for = timedelta(seconds=config.transfer_timeout_s)
         return CredentialRequirements(
             resource=config.endpoint,
             kind=BearerToken,

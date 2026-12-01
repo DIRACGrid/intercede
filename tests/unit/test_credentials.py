@@ -220,6 +220,17 @@ class TestCredentialRequirements:
         assert requirements.audience == expected
         assert requirements.resource == endpoint  # the identity stays as configured
 
+    @pytest.mark.parametrize("base", [ARC, CE], ids=["arc", "htcondor-ce"])
+    @pytest.mark.parametrize("timeout", [None, 10800])
+    def test_an_output_token_lasts_as_long_as_a_transfer_may(
+        self, base: dict[str, Any], timeout: int | None
+    ):
+        data = base if timeout is None else {**base, "transfer_timeout_s": timeout}
+        config = validate_config(data)
+        requirements = credential_requirements(config, Operation.OUTPUT)
+        assert requirements is not None
+        assert requirements.valid_for == timedelta(seconds=timeout or 3600)
+
     def test_every_operation_has_its_needs(self):
         assert set(TOKEN_NEEDS) == set(Operation)
 
