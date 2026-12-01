@@ -57,35 +57,50 @@ HTCONDOR_CE_PORT = 9619
 ARC_PORT = 443
 
 # What a token must allow per operation, and how long interCEde suggests it lasts:
-# the same for every CE. The scopes are the WLCG token profile's. The validity is
-# only a suggestion to the provider (see CredentialRequirements.valid_for). Submit
-# and output may move large files, so an hour; the others are quick, and get the
-# ten minutes DIRAC's SiteDirector asks for.
+# the same for every CE. One token serves the whole operation, so it has every
+# scope (the WLCG token profile's) the operation needs: submit creates jobs and
+# uploads their inputs (compute.modify); kill and purge read the jobs' states
+# before cancelling them. The validity is only a suggestion to the provider (see
+# CredentialRequirements.valid_for). Submit and output may move large files, so
+# an hour; the others are quick, and get the ten minutes DIRAC's SiteDirector
+# asks for.
+_READ = frozenset({"compute.read"})
+_CANCEL = frozenset({"compute.read", "compute.cancel"})
 TOKEN_NEEDS: dict[Operation, tuple[frozenset[str], timedelta]] = {
-    Operation.SUBMIT: (frozenset({"compute.create"}), timedelta(hours=1)),
-    Operation.STATUS: (frozenset({"compute.read"}), timedelta(minutes=10)),
-    Operation.OUTPUT: (frozenset({"compute.read"}), timedelta(hours=1)),
-    Operation.KILL: (frozenset({"compute.cancel"}), timedelta(minutes=10)),
-    Operation.PURGE: (frozenset({"compute.cancel"}), timedelta(minutes=10)),
-    Operation.DIAGNOSTICS: (frozenset({"compute.read"}), timedelta(minutes=10)),
+    Operation.SUBMIT: (
+        frozenset({"compute.create", "compute.modify"}),
+        timedelta(hours=1),
+    ),
+    Operation.STATUS: (_READ, timedelta(minutes=10)),
+    Operation.OUTPUT: (_READ, timedelta(hours=1)),
+    Operation.KILL: (_CANCEL, timedelta(minutes=10)),
+    Operation.PURGE: (_CANCEL, timedelta(minutes=10)),
+    Operation.DIAGNOSTICS: (_READ, timedelta(minutes=10)),
 }
 
 
 def credential_requirements(
-    config: BackendConfig, operation: Operation
+    config: BackendConfig, operation: Operation | None = None
 ) -> CredentialRequirements | None:
     """Say what a backend must ask its provider for, before an operation.
 
     Args:
         config: The backend's validated configuration.
-        operation: The operation about to run. It decides a token's scopes and
-            suggested validity; the other kinds are the same for every operation.
+        operation: The operation about to run, which decides a token's scopes
+            and suggested validity. Required for a CE; the other kinds are the
+            same for every operation, so an SSH transport, which logs in without
+            knowing what for, leaves it out.
 
     Returns:
         What to ask for, or None when the backend needs no credential: it runs
         on this host, or an SSH agent holds the key.
+
+    Raises:
+        TypeError: A CE's requirements were asked for without an operation.
     """
     if isinstance(config, ARCConfig | HTCondorCEConfig):
+        if operation is None:
+            raise TypeError("a CE's token depends on the operation it is for")
         scopes, valid_for = TOKEN_NEEDS[operation]
         return CredentialRequirements(
             resource=config.endpoint,

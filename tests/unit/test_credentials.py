@@ -158,20 +158,27 @@ class TestCredentialRequirements:
         assert requirements.resource == base["endpoint"]
 
     @pytest.mark.parametrize(
-        ("operation", "scope"),
+        ("operation", "scopes"),
         [
-            (Operation.SUBMIT, "compute.create"),
-            (Operation.STATUS, "compute.read"),
-            (Operation.OUTPUT, "compute.read"),
-            (Operation.KILL, "compute.cancel"),
-            (Operation.PURGE, "compute.cancel"),
-            (Operation.DIAGNOSTICS, "compute.read"),
+            (Operation.SUBMIT, {"compute.create", "compute.modify"}),
+            (Operation.STATUS, {"compute.read"}),
+            (Operation.OUTPUT, {"compute.read"}),
+            (Operation.KILL, {"compute.read", "compute.cancel"}),
+            (Operation.PURGE, {"compute.read", "compute.cancel"}),
+            (Operation.DIAGNOSTICS, {"compute.read"}),
         ],
     )
-    def test_the_operation_decides_the_scopes(self, operation: Operation, scope: str):
+    def test_the_operation_decides_the_scopes(
+        self, operation: Operation, scopes: set[str]
+    ):
         requirements = credential_requirements(validate_config(CE), operation)
         assert requirements is not None
-        assert requirements.scopes == {scope}
+        assert requirements.scopes == scopes
+
+    @pytest.mark.parametrize("base", [ARC, CE], ids=["arc", "htcondor-ce"])
+    def test_a_ce_needs_the_operation(self, base: dict[str, Any]):
+        with pytest.raises(TypeError, match="operation"):
+            credential_requirements(validate_config(base))
 
     def test_the_operation_decides_how_long_the_token_lasts(self):
         config = validate_config(CE)
@@ -221,7 +228,7 @@ class TestCredentialRequirements:
     )
     def test_ssh_asks_for_the_login(self, auth: str, kind: type):
         config = validate_config({**SSH, "auth": auth, "port": 2222})
-        for operation in Operation:  # the same login for every operation
+        for operation in (None, *Operation):  # the same login for every operation
             requirements = credential_requirements(config, operation)
             assert requirements is not None
             assert requirements.kind is kind
