@@ -56,10 +56,11 @@ class Operation(StrEnum):
 HTCONDOR_CE_PORT = 9619
 ARC_PORT = 443
 
-# What a token must allow, and for how long, per operation: the same for every
-# CE. The scopes are the WLCG token profile's. Submit and output may move large
-# files, so their tokens must last; the others are quick, and get the ten minutes
-# DIRAC's SiteDirector asks for.
+# What a token must allow per operation, and how long interCEde suggests it lasts:
+# the same for every CE. The scopes are the WLCG token profile's. The validity is
+# only a suggestion to the provider (see CredentialRequirements.valid_for). Submit
+# and output may move large files, so an hour; the others are quick, and get the
+# ten minutes DIRAC's SiteDirector asks for.
 TOKEN_NEEDS: dict[Operation, tuple[frozenset[str], timedelta]] = {
     Operation.SUBMIT: (frozenset({"compute.create"}), timedelta(hours=1)),
     Operation.STATUS: (frozenset({"compute.read"}), timedelta(minutes=10)),
@@ -78,7 +79,7 @@ def credential_requirements(
     Args:
         config: The backend's validated configuration.
         operation: The operation about to run. It decides a token's scopes and
-            validity; the other kinds are the same for every operation.
+            suggested validity; the other kinds are the same for every operation.
 
     Returns:
         What to ask for, or None when the backend needs no credential: it runs

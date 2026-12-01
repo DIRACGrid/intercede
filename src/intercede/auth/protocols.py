@@ -26,8 +26,8 @@ class CredentialProvider(Protocol):
 
         Args:
             requirements: The resource, the kind of credential it takes, and
-                for a token the scopes and validity the operation about to run
-                needs.
+                for a token its audience, the scopes the operation about to run
+                needs and how long interCEde suggests it lasts.
 
         Returns:
             One credential of ``requirements.kind``.
