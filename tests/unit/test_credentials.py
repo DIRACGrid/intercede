@@ -1,4 +1,4 @@
-"""When a backend asks its provider again, and what it accepts back."""
+"""What a backend asks its provider for, and what it accepts back."""
 
 from __future__ import annotations
 
@@ -10,11 +10,10 @@ import pytest
 
 from intercede import AuthenticationError, InterCEdeError, validate_config
 from intercede._backends.credentials import (
-    DEFAULT_MARGIN,
-    CredentialCache,
+    TOKEN_NEEDS,
+    Operation,
     credential_requirements,
-    is_stale,
-    refresh_if_stale,
+    get_credential,
 )
 from intercede.auth import (
     BearerToken,
@@ -59,50 +58,23 @@ class Recording:
         return self.result
 
 
-class TestIsStale:
+class TestGetCredential:
     @pytest.mark.parametrize(
-        ("credential", "stale"),
-        [
-            (None, True),  # nothing asked for yet
-            (token(), False),  # never expires
-            (token(DEFAULT_MARGIN + timedelta(seconds=1)), False),
-            (token(DEFAULT_MARGIN), True),  # inside the margin
-            (token(-timedelta(hours=1)), True),  # expired
-            (SSHPassword(value="p"), True),  # not what is required
-        ],
-        ids=[
-            "none",
-            "never-expires",
-            "outside-margin",
-            "at-margin",
-            "expired",
-            "another-kind",
-        ],
+        "credential",
+        [token(), token(timedelta(hours=1)), token(timedelta(seconds=1))],
+        ids=["never-expires", "valid", "about-to-expire"],
     )
-    def test_one_credential(self, credential: Credential | None, stale: bool):
-        assert is_stale(credential, TOKEN_ONLY, now=NOW) is stale
-
-
-class TestRefreshIfStale:
-    async def test_fresh_credential_is_kept_without_asking(self):
-        current = token(timedelta(hours=1))
-        provider = Recording()
-        assert await refresh_if_stale(current, TOKEN_ONLY, provider, now=NOW) is current
-        assert provider.asked == []
-
-    async def test_stale_credential_is_replaced(self):
-        fresh = token(timedelta(hours=1))
-        provider = Recording(fresh)
-        current = token(timedelta(minutes=1))
-        assert await refresh_if_stale(current, TOKEN_ONLY, provider, now=NOW) is fresh
+    async def test_returns_what_the_provider_gives(self, credential: Credential):
+        provider = Recording(credential)
+        assert await get_credential(provider, TOKEN_ONLY, now=NOW) is credential
         assert provider.asked == [TOKEN_ONLY]
 
-    async def test_short_lived_credentials_are_accepted(self):
-        # Inside the margin but not expired: usable now, asked again next time.
-        fresh = token(timedelta(minutes=1))
-        assert (
-            await refresh_if_stale(None, TOKEN_ONLY, Recording(fresh), now=NOW) is fresh
-        )
+    async def test_asks_again_every_time(self):
+        # Nothing is kept: whether a token is reused is the provider's choice.
+        provider = Recording(token(timedelta(hours=1)))
+        await get_credential(provider, TOKEN_ONLY, now=NOW)
+        await get_credential(provider, TOKEN_ONLY, now=NOW)
+        assert provider.asked == [TOKEN_ONLY, TOKEN_ONLY]
 
 
 class TestProviderFailures:
@@ -111,7 +83,7 @@ class TestProviderFailures:
     async def test_provider_raising_is_an_authentication_error(self):
         provider = Recording(error=RuntimeError("no token for s3cret-url"))
         with pytest.raises(AuthenticationError) as exc_info:
-            await refresh_if_stale(None, TOKEN_ONLY, provider, now=NOW)
+            await get_credential(provider, TOKEN_ONLY, now=NOW)
         assert isinstance(exc_info.value.__cause__, RuntimeError)
         message = str(exc_info.value)
         assert "ce:9619" in message and "RuntimeError" in message
@@ -120,7 +92,7 @@ class TestProviderFailures:
     async def test_our_own_errors_pass_through_unchanged(self):
         error = InterCEdeError("x")
         with pytest.raises(InterCEdeError) as exc_info:
-            await refresh_if_stale(None, TOKEN_ONLY, Recording(error=error), now=NOW)
+            await get_credential(Recording(error=error), TOKEN_ONLY, now=NOW)
         assert exc_info.value is error
 
     @pytest.mark.parametrize(
@@ -136,80 +108,15 @@ class TestProviderFailures:
         with pytest.raises(
             AuthenticationError, match=f"returned a {returned} .*not a BearerToken"
         ):
-            await refresh_if_stale(None, TOKEN_ONLY, Recording(result), now=NOW)
+            await get_credential(Recording(result), TOKEN_ONLY, now=NOW)
 
-    async def test_an_expired_credential(self):
-        provider = Recording(token(-timedelta(minutes=1)))
+    @pytest.mark.parametrize(
+        "expired_by", [timedelta(minutes=1), timedelta(0)], ids=["past", "now"]
+    )
+    async def test_an_expired_credential(self, expired_by: timedelta):
+        provider = Recording(token(-expired_by))
         with pytest.raises(AuthenticationError, match="expired"):
-            await refresh_if_stale(None, TOKEN_ONLY, provider, now=NOW)
-
-
-READ = CredentialRequirements(
-    resource="ce:9619", kind=BearerToken, scopes=frozenset({"compute.read"})
-)
-CREATE = CredentialRequirements(
-    resource="ce:9619", kind=BearerToken, scopes=frozenset({"compute.create"})
-)
-
-
-class PerScope(Recording):
-    """A provider that mints a token named after the scopes it is asked for."""
-
-    def __init__(self, short_lived: CredentialRequirements | None = None) -> None:
-        super().__init__()
-        self.short_lived = short_lived
-
-    async def get(self, requirements: CredentialRequirements) -> BearerToken:
-        self.asked.append(requirements)
-        soon = datetime.now(UTC) + timedelta(minutes=1)
-        return BearerToken(
-            value=",".join(requirements.scopes),
-            expires_at=soon if requirements == self.short_lived else None,
-        )
-
-
-def value(credential: Credential) -> str:
-    assert isinstance(credential, BearerToken)
-    return credential.value.get_secret_value()
-
-
-class TestCredentialCache:
-    async def test_a_token_for_one_scope_is_not_used_for_another(self):
-        cache = CredentialCache(PerScope())
-        assert value(await cache.fresh(READ)) == "compute.read"
-        assert value(await cache.fresh(CREATE)) == "compute.create"
-
-    async def test_the_provider_is_asked_once_per_requirement(self):
-        provider = PerScope()
-        cache = CredentialCache(provider)
-        for requirements in (READ, CREATE, READ, CREATE):
-            await cache.fresh(requirements)
-        assert provider.asked == [READ, CREATE]
-
-    async def test_only_the_credential_about_to_expire_is_asked_for_again(self):
-        provider = PerScope(short_lived=READ)
-        cache = CredentialCache(provider)
-        for requirements in (READ, CREATE, READ, CREATE):
-            await cache.fresh(requirements)
-        assert provider.asked == [READ, CREATE, READ]
-
-    async def test_clearing_forgets_every_credential(self):
-        provider = PerScope()
-        cache = CredentialCache(provider)
-        await cache.fresh(READ)
-        cache.clear()
-        await cache.fresh(READ)
-        assert provider.asked == [READ, READ]
-
-    async def test_a_provider_failure_is_an_authentication_error(self):
-        cache = CredentialCache(Recording(error=RuntimeError("s3cret-url")))
-        with pytest.raises(AuthenticationError):
-            await cache.fresh(READ)
-
-    async def test_a_secret_never_shows(self):
-        cache = CredentialCache(PerScope())
-        await cache.fresh(READ)
-        assert "compute.read" not in repr(cache)
+            await get_credential(provider, TOKEN_ONLY, now=NOW)
 
 
 # --------------------------------------------------------------------------
@@ -231,22 +138,50 @@ SSH: dict[str, Any] = {
 class TestCredentialRequirements:
     @pytest.mark.parametrize("base", [ARC, CE], ids=["arc", "htcondor-ce"])
     def test_a_ce_asks_for_a_token_for_its_endpoint(self, base: dict[str, Any]):
-        scopes = frozenset({"compute.create"})
-        requirements = credential_requirements(validate_config(base), scopes)
+        requirements = credential_requirements(validate_config(base), Operation.SUBMIT)
         assert requirements is not None
         assert requirements.kind is BearerToken
         assert requirements.resource == base["endpoint"]
-        assert requirements.scopes == scopes
+
+    @pytest.mark.parametrize(
+        ("operation", "scope"),
+        [
+            (Operation.SUBMIT, "compute.create"),
+            (Operation.STATUS, "compute.read"),
+            (Operation.OUTPUT, "compute.read"),
+            (Operation.KILL, "compute.cancel"),
+            (Operation.PURGE, "compute.cancel"),
+            (Operation.DIAGNOSTICS, "compute.read"),
+        ],
+    )
+    def test_the_operation_decides_the_scopes(self, operation: Operation, scope: str):
+        requirements = credential_requirements(validate_config(CE), operation)
+        assert requirements is not None
+        assert requirements.scopes == {scope}
+
+    def test_the_operation_decides_how_long_the_token_lasts(self):
+        config = validate_config(CE)
+        submit = credential_requirements(config, Operation.SUBMIT)
+        status = credential_requirements(config, Operation.STATUS)
+        assert submit is not None and status is not None
+        assert submit.valid_for == timedelta(hours=1)
+        assert status.valid_for == timedelta(minutes=10)
+
+    def test_every_operation_has_its_needs(self):
+        assert set(TOKEN_NEEDS) == set(Operation)
 
     @pytest.mark.parametrize(
         ("auth", "kind"), [("key", SSHPrivateKey), ("password", SSHPassword)]
     )
     def test_ssh_asks_for_the_login(self, auth: str, kind: type):
         config = validate_config({**SSH, "auth": auth, "port": 2222})
-        requirements = credential_requirements(config)
-        assert requirements is not None
-        assert requirements.kind is kind
-        assert requirements.resource == "dirac@batch.example.org:2222"
+        for operation in Operation:  # the same login for every operation
+            requirements = credential_requirements(config, operation)
+            assert requirements is not None
+            assert requirements.kind is kind
+            assert requirements.resource == "dirac@batch.example.org:2222"
+            assert requirements.scopes == frozenset()
+            assert requirements.valid_for is None
 
     @pytest.mark.parametrize(
         "data",
@@ -257,4 +192,4 @@ class TestCredentialRequirements:
         ids=["ssh-agent", "local"],
     )
     def test_nothing_to_ask_for(self, data: dict[str, Any]):
-        assert credential_requirements(validate_config(data)) is None
+        assert credential_requirements(validate_config(data), Operation.SUBMIT) is None

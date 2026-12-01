@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -76,6 +76,13 @@ class TestCredentialRequirements:
     def test_the_kind_is_a_concrete_credential_class(self, kind: Any):
         with pytest.raises(ValidationError):
             CredentialRequirements(resource="r", kind=kind)
+
+    @pytest.mark.parametrize("seconds", [0, -60])
+    def test_a_validity_is_positive(self, seconds: int):
+        with pytest.raises(ValidationError, match="valid_for must be positive"):
+            CredentialRequirements(
+                resource="r", kind=BearerToken, valid_for=timedelta(seconds=seconds)
+            )
 
 
 class TestStaticCredentials:

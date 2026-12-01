@@ -1,16 +1,16 @@
-"""What a backend asks its credential provider for, when, and what it accepts back.
+"""What a backend asks its credential provider for, and what it accepts back.
 
-``credential_requirements`` turns a configuration into what to ask for. This is
-also the one place freshness is decided. A backend holds a ``CredentialCache``,
-and before each operation asks it for that operation's credential: the provider
-is asked only when there is none yet or it is about to expire. Where credentials
-come from, and how they are renewed, stays the consumer's business, inside its
-provider.
+At the start of every operation, a backend turns its configuration and the
+operation into requirements with ``credential_requirements`` and asks its provider
+with ``get_credential``. It keeps nothing between operations: where credentials
+come from, whether one is reused, and how they are renewed is the consumer's
+business, inside its provider.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 
 from intercede.auth.models import (
     BearerToken,
@@ -35,32 +35,53 @@ AUTH_KINDS: dict[str, type[Credential]] = {
     "password": SSHPassword,
 }
 
-# Ask again this long before a credential expires, so it cannot run out in the
-# middle of an operation. A library default; whether a provider should be able
-# to change it is still open.
-DEFAULT_MARGIN = timedelta(minutes=5)
+
+class Operation(StrEnum):
+    """What a backend is about to do, which decides what its token must allow."""
+
+    SUBMIT = "submit"
+    STATUS = "status"
+    OUTPUT = "output"
+    KILL = "kill"
+    PURGE = "purge"
+    DIAGNOSTICS = "diagnostics"
+
+
+# What a token must allow, and for how long, per operation: the same for every
+# CE. The scopes are the WLCG token profile's. Submit and output may move large
+# files, so their tokens must last; the others are quick, and get the ten minutes
+# DIRAC's SiteDirector asks for.
+TOKEN_NEEDS: dict[Operation, tuple[frozenset[str], timedelta]] = {
+    Operation.SUBMIT: (frozenset({"compute.create"}), timedelta(hours=1)),
+    Operation.STATUS: (frozenset({"compute.read"}), timedelta(minutes=10)),
+    Operation.OUTPUT: (frozenset({"compute.read"}), timedelta(hours=1)),
+    Operation.KILL: (frozenset({"compute.cancel"}), timedelta(minutes=10)),
+    Operation.PURGE: (frozenset({"compute.cancel"}), timedelta(minutes=10)),
+    Operation.DIAGNOSTICS: (frozenset({"compute.read"}), timedelta(minutes=10)),
+}
 
 
 def credential_requirements(
-    config: BackendConfig, scopes: frozenset[str] = frozenset()
+    config: BackendConfig, operation: Operation
 ) -> CredentialRequirements | None:
-    """Say what a backend must ask its provider for.
+    """Say what a backend must ask its provider for, before an operation.
 
     Args:
         config: The backend's validated configuration.
-        scopes: The scopes of the operation about to run, for token-based
-            backends; ignored by the others.
+        operation: The operation about to run. It decides a token's scopes and
+            validity; the other kinds are the same for every operation.
 
     Returns:
         What to ask for, or None when the backend needs no credential: it runs
         on this host, or an SSH agent holds the key.
     """
     if isinstance(config, ARCConfig | HTCondorCEConfig):
-        # The endpoint is the resource, so a token is minted for this CE's audience.
+        scopes, valid_for = TOKEN_NEEDS[operation]
         return CredentialRequirements(
             resource=config.endpoint,
             kind=BearerToken,
             scopes=scopes,
+            valid_for=valid_for,
         )
     if isinstance(config, BatchSSHConfig) and config.auth != "agent":
         # The resource is the login, ``user@host:port``: a provider finds the key
@@ -72,67 +93,32 @@ def credential_requirements(
     return None
 
 
-def is_stale(
-    credential: Credential | None,
-    requirements: CredentialRequirements,
-    *,
-    margin: timedelta = DEFAULT_MARGIN,
-    now: datetime | None = None,
-) -> bool:
-    """Tell whether ``credential`` cannot serve ``requirements`` for ``margin`` more.
-
-    A credential that never expires is never stale. Only the kind and the expiry
-    are checked, not the scopes, since a token is opaque to interCEde: ``credential``
-    must have been given for these same requirements, as ``CredentialCache`` ensures.
-
-    Args:
-        credential: The one the backend holds, or None before its first request.
-        requirements: What the backend needs for the operation about to run.
-        margin: How long the credential must stay valid from now.
-        now: The current time; tests pass a fixed one.
-
-    Returns:
-        True when there is no credential yet, when it is of another kind than
-        required, or when it expires within ``margin``.
-    """
-    if not isinstance(credential, requirements.kind):
-        return True
-    if credential.expires_at is None:
-        return False
-    return credential.expires_at - margin <= (now or datetime.now(UTC))
-
-
-async def refresh_if_stale(
-    current: Credential | None,
-    requirements: CredentialRequirements,
+async def get_credential(
     provider: CredentialProvider,
+    requirements: CredentialRequirements,
     *,
-    margin: timedelta = DEFAULT_MARGIN,
     now: datetime | None = None,
 ) -> Credential:
-    """Return ``current`` while it is fresh, otherwise a new one from ``provider``.
+    """Ask ``provider`` for a credential, and check what it returns.
+
+    Only the kind and the expiry are checked: a token is opaque to interCEde, so
+    its scopes and audience are left to the provider and the CE.
 
     Args:
-        current: The credential the backend holds, or None before its first request.
+        provider: The consumer's provider.
         requirements: What the backend needs for the operation about to run.
-        provider: The consumer's provider, asked only when ``current`` is stale.
-        margin: How long the credential must stay valid from now.
         now: The current time; tests pass a fixed one.
 
     Returns:
-        The credential to authenticate with: ``current``, or the provider's new one.
+        The credential to authenticate with.
 
     Raises:
         AuthenticationError: The provider failed, returned something other than
             the required kind, or returned a credential that has already expired.
             Always a failure of the whole operation, never a per-job outcome.
     """
-    if not is_stale(current, requirements, margin=margin, now=now):
-        assert current is not None  # is_stale() is True for None
-        return current
-
     try:
-        fresh = await provider.get(requirements)
+        credential = await provider.get(requirements)
     except InterCEdeError:
         raise  # already typed, e.g. an AuthenticationError from the provider
     except Exception as exc:
@@ -143,50 +129,18 @@ async def refresh_if_stale(
             f"with {type(exc).__name__}"
         ) from exc
 
-    if not isinstance(fresh, requirements.kind):
+    if not isinstance(credential, requirements.kind):
         raise AuthenticationError(
-            f"the credential provider returned a {type(fresh).__name__} "
+            f"the credential provider returned a {type(credential).__name__} "
             f"for {requirements.resource}, not a {requirements.kind.__name__}"
         )
-    # Expiring within the margin is accepted (it is asked again next time);
-    # already expired is not, since it cannot authenticate anything.
-    if is_stale(fresh, requirements, margin=timedelta(0), now=now):
+    # One that expires sooner than asked is still tried: the CE decides.
+    # One already expired cannot authenticate anything.
+    if credential.expires_at is not None and credential.expires_at <= (
+        now or datetime.now(UTC)
+    ):
         raise AuthenticationError(
             f"the credential provider returned an expired credential "
             f"for {requirements.resource}"
         )
-    return fresh
-
-
-class CredentialCache:
-    """Keeps one credential per requirements for one backend, so each scope gets its own token.
-
-    The provider is asked again only when that credential is missing or about to expire.
-    """
-
-    def __init__(self, provider: CredentialProvider) -> None:
-        self._provider = provider
-        self._held: dict[CredentialRequirements, Credential] = {}
-
-    async def fresh(self, requirements: CredentialRequirements) -> Credential:
-        """Return the credential for these requirements, asking the provider if needed.
-
-        Args:
-            requirements: What the backend needs for the operation about to run.
-
-        Returns:
-            The credential to authenticate with.
-
-        Raises:
-            AuthenticationError: The provider failed, returned something other than
-                the required kind, or returned a credential that has already expired.
-        """
-        credential = await refresh_if_stale(
-            self._held.get(requirements), requirements, self._provider
-        )
-        self._held[requirements] = credential
-        return credential
-
-    def clear(self) -> None:
-        """Forget every credential, as a backend does when it closes."""
-        self._held.clear()
+    return credential

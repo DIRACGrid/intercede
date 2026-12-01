@@ -8,6 +8,7 @@ purpose, with ``get_secret_value()``.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Self
 
 from pydantic import (
@@ -88,9 +89,8 @@ class CredentialRequirements(_Model):
     model_config = ConfigDict(use_attribute_docstrings=True)
 
     resource: str
-    """Which backend instance is asking: the endpoint it talks to, the same
-    string as ``JobHandle.resource``. For a token this is also the audience,
-    in the form that CE expects."""
+    """Which backend instance is asking, for a provider to look its credential up
+    by: a CE's endpoint as configured, or an SSH login as ``user@host:port``."""
 
     kind: type[Credential]
     """The kind of credential needed: a backend authenticates with exactly one."""
@@ -99,8 +99,18 @@ class CredentialRequirements(_Model):
     """For a token, the scopes of the operation about to run; empty for the
     other kinds."""
 
+    valid_for: timedelta | None = None
+    """For a token, how long it should stay valid from now: long enough for the
+    operation about to run. None for the other kinds, which do not expire."""
+
     @model_validator(mode="after")
     def _concrete_kind(self) -> Self:
         if self.kind is Credential:
             raise ValueError("kind must be a concrete kind, not the Credential base")
+        return self
+
+    @model_validator(mode="after")
+    def _positive_validity(self) -> Self:
+        if self.valid_for is not None and self.valid_for <= timedelta(0):
+            raise ValueError("valid_for must be positive")
         return self
