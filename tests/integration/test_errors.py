@@ -16,6 +16,7 @@ from intercede import registry
 from intercede.auth.providers import StaticCredentials
 from intercede.exceptions import (
     AuthenticationError,
+    CredentialUnavailableError,
     InterCEdeError,
     ResourceUnavailableError,
     SpecificationRejectedError,
@@ -77,7 +78,7 @@ async def test_a_provider_without_the_credential(
     async with registry.get_backend(
         client_config["backend"], StaticCredentials()
     ) as empty:
-        with pytest.raises(AuthenticationError):
+        with pytest.raises(CredentialUnavailableError):
             await empty.submit(SubmissionSpec(executable=script(tmp_path, "true")))
 
 
