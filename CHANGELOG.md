@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/DIRACGrid/intercede/compare/v0.1.1...v0.2.0) (2026-12-02)
+
+
+### Features
+
+* credential and auth model (tokens, delagation) ([#30](https://github.com/DIRACGrid/intercede/issues/30)) ([644bebb](https://github.com/DIRACGrid/intercede/commit/644bebb4db63b64f6a35fddc5c6a5d8335e4024d))
+
 ## [0.1.1](https://github.com/DIRACGrid/intercede/compare/v0.1.0...v0.1.1) (2026-11-25)
 
 
