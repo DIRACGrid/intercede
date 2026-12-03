@@ -54,11 +54,18 @@ def query(
 def history(
     ids: Sequence[JobID], attributes: Sequence[str], remote: Sequence[str]
 ) -> list[str]:
-    """Read the ads of jobs that have left the queue."""
+    """Read the ads of jobs that have left the queue.
+
+    ``-match`` stops the search once every job is found: otherwise the tool
+    reads the whole history file, which on a busy schedd is large. So each id
+    is given once.
+    """
     return [
         "condor_history",
         *remote,
         *ids,
+        "-match",
+        str(len(ids)),
         "-attributes",
         ",".join(attributes),
         "-json",
