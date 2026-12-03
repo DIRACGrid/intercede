@@ -86,6 +86,18 @@ class TestStatus:
         condor.finish(job.id, code, **fields)
         assert await ce.get_status([job]) == {job: expected}
 
+    async def test_the_history_is_read_only_until_the_jobs_are_found(
+        self, ce: HTCondorCEBackend, condor: FakeCondor
+    ):
+        handles = list((await ce.submit(SPEC, 3)).handles.values())
+        for gone in handles[1:]:
+            condor.history[gone.id] = {**condor.queue.pop(gone.id), "JobStatus": 4}
+        await ce.get_status(handles)
+        (history,) = [
+            call.argv for call in condor.calls if call.argv[0] == "condor_history"
+        ]
+        assert history[history.index("-match") + 1] == "2"  # the two not queued
+
     @pytest.mark.parametrize(
         "foreign",
         [
@@ -118,8 +130,28 @@ class TestSubmit:
                 )
             },
             {"container": ContainerSpec(image="docker://alpine")},
+            # A line break would start another command of the submit description.
+            {"executable": "/bin/true\nqueue 1000"},
+            {"stdout": "out\nqueue 1000"},
+            {"stderr": "err\rqueue 1000"},
+            {
+                "outputs": OutputSpec(
+                    members=[
+                        OutputMember(pattern="a", destination="https://se/a\nqueue")
+                    ]
+                )
+            },
         ],
-        ids=["url-input-renamed", "pattern", "pattern-uploaded", "no-launcher"],
+        ids=[
+            "url-input-renamed",
+            "pattern",
+            "pattern-uploaded",
+            "no-launcher",
+            "executable-line-break",
+            "stdout-line-break",
+            "stderr-line-break",
+            "destination-line-break",
+        ],
     )
     async def test_refused_before_any_call(
         self, ce: HTCondorCEBackend, condor: FakeCondor, fields: dict[str, Any]
@@ -127,6 +159,12 @@ class TestSubmit:
         with pytest.raises(SpecificationRejectedError):
             await ce.submit(SPEC.model_copy(update=fields))
         assert "condor_submit" not in condor.tools()
+
+    async def test_a_stream_name_is_written_as_given(
+        self, ce: HTCondorCEBackend, condor: FakeCondor
+    ):
+        await ce.submit(SPEC.model_copy(update={"stdout": "out-$(ClusterId).txt"}))
+        assert "output = out-$(DOLLAR)(ClusterId).txt" in condor.descriptions[0]
 
     async def test_a_value_refused_in_a_later_cluster_submits_nothing(
         self, ce: HTCondorCEBackend, condor: FakeCondor
