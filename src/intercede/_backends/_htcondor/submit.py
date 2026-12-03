@@ -86,9 +86,10 @@ class SubmitPlan:
     arguments: Sequence[str]
     copies: Sequence[CopyPlan]
     inputs: Sequence[str] = ()  # shared by every copy: absolute paths or URLs
-    stdout: str = "$(ClusterId).$(ProcId).out"
-    stderr: str = "$(ClusterId).$(ProcId).err"
-    log: str = "$(ClusterId).$(ProcId).log"
+    # A name in the process's directory, or None: one per process, named by its ID.
+    stdout: str | None = None
+    stderr: str | None = None
+    log: str | None = None
     # None: every file the payload creates comes back; empty: none at all.
     outputs: Sequence[str] | None = ()
     output_remaps: Mapping[str, str] = field(default_factory=dict)  # name -> URL
@@ -132,6 +133,18 @@ def _classad_string(value: str) -> str:
 def _validate_plan(plan: SubmitPlan) -> None:
     if not plan.copies:
         raise ValueError("A submit description needs at least one copy")
+    # Each is written on a line of its own: a line break would start another command.
+    for value in (plan.executable, plan.stdout, plan.stderr, plan.log):
+        if value is not None:
+            _refuse_newlines(value)
+    for name, url in plan.output_remaps.items():
+        _refuse_newlines(name)
+        _refuse_newlines(url)
+
+
+def _stream(name: str | None, suffix: str) -> str:
+    """A stream's file: the name given, as written, or one per process."""
+    return f"$(ClusterId).$(ProcId).{suffix}" if name is None else _escape_macros(name)
 
 
 def _render_basics(plan: SubmitPlan) -> list[str]:
@@ -176,9 +189,9 @@ def _render_file_transfer(plan: SubmitPlan) -> list[str]:
         "should_transfer_files = YES",
         "when_to_transfer_output = ON_EXIT_OR_EVICT",
         f"transfer_input_files = {inputs}",
-        f"output = {plan.stdout}",
-        f"error = {plan.stderr}",
-        f"log = {plan.log}",
+        f"output = {_stream(plan.stdout, 'out')}",
+        f"error = {_stream(plan.stderr, 'err')}",
+        f"log = {_stream(plan.log, 'log')}",
     ]
 
     if plan.outputs is not None:
