@@ -130,6 +130,11 @@ def _classad_string(value: str) -> str:
     return '"' + _escape_macros(escaped) + '"'
 
 
+def _remap_name(name: str) -> str:
+    """A file name in transfer_output_remaps: "=" and ";" in it are escaped."""
+    return name.replace("\\", "\\\\").replace("=", "\\=").replace(";", "\\;")
+
+
 def _validate_plan(plan: SubmitPlan) -> None:
     if not plan.copies:
         raise ValueError("A submit description needs at least one copy")
@@ -140,6 +145,9 @@ def _validate_plan(plan: SubmitPlan) -> None:
     for name, url in plan.output_remaps.items():
         _refuse_newlines(name)
         _refuse_newlines(url)
+        # HTCondor cannot escape these in a destination: ";" splits the list, '"' ends it.
+        if ";" in url or '"' in url:
+            raise ValueError(f"An output remap destination cannot contain ';' or '\"': {url!r}")
 
 
 def _stream(name: str | None, suffix: str) -> str:
@@ -200,7 +208,8 @@ def _render_file_transfer(plan: SubmitPlan) -> list[str]:
 
     if plan.output_remaps:
         remaps = "; ".join(
-            f"{name} = {url}" for name, url in sorted(plan.output_remaps.items())
+            f"{_remap_name(name)} = {url}"
+            for name, url in sorted(plan.output_remaps.items())
         )
         lines.append(f'transfer_output_remaps = "{_escape_macros(remaps)}"')
 
