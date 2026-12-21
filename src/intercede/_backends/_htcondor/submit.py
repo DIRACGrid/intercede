@@ -147,7 +147,9 @@ def _validate_plan(plan: SubmitPlan) -> None:
         _refuse_newlines(url)
         # HTCondor cannot escape these in a destination: ";" splits the list, '"' ends it.
         if ";" in url or '"' in url:
-            raise ValueError(f"An output remap destination cannot contain ';' or '\"': {url!r}")
+            raise ValueError(
+                f"An output remap destination cannot contain ';' or '\"': {url!r}"
+            )
 
 
 def _stream(name: str | None, suffix: str) -> str:
