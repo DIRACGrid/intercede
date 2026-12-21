@@ -39,7 +39,7 @@ _STATES: Mapping[int, JobStatus] = {
     _IDLE: JobStatus.WAITING,
     _RUNNING: JobStatus.RUNNING,
     _TRANSFERRING: JobStatus.RUNNING,  # transferring output after running
-    _SUSPENDED: JobStatus.WAITING,
+    _SUSPENDED: JobStatus.RUNNING,
 }
 
 _HOLD_SPOOLING = 16  # HoldReasonCode: input files are still being spooled
