@@ -39,7 +39,7 @@ follow pool /var/log/condor MasterLog CollectorLog NegotiatorLog SchedLog StartL
     SharedPortLog ShadowLog StarterLog.slot1_1 StarterLog.slot1_2 StarterLog.slot1_3 StarterLog.slot1_4
 follow ce /var/log/condor-ce MasterLog CollectorLog SchedLog JobRouterLog SharedPortLog AuditLog
 
-trap 'kill "$pool_pid" "$ce_pid" 2>/dev/null; wait' TERM INT
+trap 'kill "$pool_pid" "$ce_pid" 2>/dev/null; wait "$pool_pid" "$ce_pid"' TERM INT
 wait -n "$pool_pid" "$ce_pid"
 status=$?
 echo "a daemon tree stopped (exit $status); stopping the container" >&2
