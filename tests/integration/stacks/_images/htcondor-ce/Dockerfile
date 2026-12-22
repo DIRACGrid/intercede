@@ -3,7 +3,7 @@
 #
 # The CE is the grid gateway interCEde submits to; its job router hands each job to the local
 # pool, which runs it. Both run in this one container, started by entrypoint.sh (no systemd).
-FROM almalinux:9
+FROM almalinux:10
 
 # Shared by every version, so above the ARGs: an ARG is part of the cache key of each later RUN.
 # dnf leaves a mirror slower than minrate after `timeout` seconds, instead of finishing on it.
