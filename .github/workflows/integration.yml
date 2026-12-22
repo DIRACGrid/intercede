@@ -10,6 +10,7 @@ on:
       - ".github/workflows/integration.yml"
       - "tests/conftest.py"
       - "pyproject.toml"
+      - "src/**"
 
 permissions:
   contents: read
@@ -72,15 +73,18 @@ jobs:
           MARKERS: ${{ matrix.markers }}
           STACK: ${{ matrix.stack }}
           CONFIG: ${{ matrix.config }}
+          WORKERS: ${{ matrix.workers }}
         run: |
           if [ "$EXEC_IN_CONTAINER" = "true" ]; then
             # TODO(#13/#14): ship the suite in the image and exec as an unprivileged user.
             runner=(docker compose -f "$COMPOSE_FILE" exec -T backend pytest)
           else
-            runner=(pixi run -e py313 pytest)
+            # Independent tests, run side by side (stacks.yml `workers`).
+            runner=(pixi run -e py313 pytest -n "$WORKERS")
           fi
           set +e
-          "${runner[@]}" tests/integration -m "$MARKERS" \
+          # -rs --no-fold-skipped: name every skipped test and why.
+          "${runner[@]}" tests/integration -m "$MARKERS" -rs --no-fold-skipped \
             --stack="$STACK" --config="$CONFIG"
           rc=$?
           # Exit 5 = no tests selected; tolerated until the contract suite lands.
