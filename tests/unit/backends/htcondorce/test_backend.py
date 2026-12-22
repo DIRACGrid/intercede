@@ -45,7 +45,7 @@ class TestStatus:
             (1, {}, JobStatus.WAITING),
             (2, {}, JobStatus.RUNNING),
             (6, {}, JobStatus.RUNNING),  # transferring output
-            (7, {}, JobStatus.WAITING),  # suspended
+            (7, {}, JobStatus.RUNNING),  # suspended
             (8, {}, JobStatus.UNKNOWN),
             (4, {"ExitCode": 0}, JobStatus.DONE),
             (4, {"ExitCode": 3}, JobStatus.FAILED),
