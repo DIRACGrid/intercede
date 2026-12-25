@@ -16,9 +16,9 @@ RUN set -eux; \
 
 # Leading edge, updated by Renovate (the `htcondor` group in renovate.json).
 # renovate: datasource=github-tags depName=htcondor/htcondor
-ARG HTCONDOR_VERSION=v25.15.15
+ARG HTCONDOR_VERSION=v26.2.2
 # renovate: datasource=github-tags depName=htcondor/htcondor-ce
-ARG HTCONDOR_CE_VERSION=v25.15.15
+ARG HTCONDOR_CE_VERSION=v26.0.3
 
 # Long-term-support anchor, updated by hand: no `# renovate:` comment.
 ARG HTCONDOR_LTS_VERSION=25.0.14
